@@ -1,0 +1,20 @@
+{
+  "name": "vida-academica-web-app",
+  "version": "1.0.0",
+  "description": "Web App (PWA 100% offline) do Vida Acadêmica UFOP: Grade Dinâmica Interativa e Planejamento de Semestre com 9 paletas tonais.",
+  "type": "module",
+  "private": false,
+  "license": "GPL-3.0-only",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node tests/verify.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NuncaMorto/Vida-Academica-Web-App.git"
+  },
+  "homepage": "https://github.com/NuncaMorto/Vida-Academica-Web-App"
+}

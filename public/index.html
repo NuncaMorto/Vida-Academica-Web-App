@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="pt-BR" data-va-enabled="true" data-va-mode="tools" data-va-accent="RED">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Grade Dinâmica Interativa e Planejamento de Semestre 100% offline para estudantes da UFOP, com 9 paletas tonais e exportação .ufopgrade." />
+  <meta name="theme-color" content="#8c1d35" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Vida UFOP" />
+  <script src="./js/theme-boot.js"></script>
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Vida Acadêmica · Grade Dinâmica e Planejamento UFOP" />
+  <meta property="og:description" content="Simule pré-requisitos, acompanhe sua matriz curricular e monte sua grade semanal da UFOP 100% offline." />
+  <title>Vida Acadêmica · Grade Dinâmica e Planejamento UFOP</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/icons/brand-icon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/icons/icon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./css/tokens.css" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <div class="tools-app" id="tools-app">
+    <header class="tools-topbar">
+      <div class="tools-topbar-inner">
+        <div class="tools-brand">
+          <img src="./assets/icons/brand-icon.svg" alt="" width="34" height="34" class="tools-brand-logo" />
+          <div class="tools-brand-copy">
+            <span class="tools-brand-title">Vida Acadêmica</span>
+            <span class="tools-brand-sub" id="tools-semester-sub">UFOP · Grade e Planejamento</span>
+          </div>
+        </div>
+
+        <nav class="tools-nav-wrap" aria-label="Ferramentas acadêmicas">
+          <div class="tools-nav" role="tablist" aria-label="Ferramentas acadêmicas">
+            <button type="button" class="tools-tab" id="tab-grade" role="tab" aria-selected="true" aria-controls="view-grade" data-tab="grade">
+              Grade Dinâmica
+            </button>
+            <button type="button" class="tools-tab" id="tab-planner" role="tab" aria-selected="false" aria-controls="view-planner" data-tab="planner">
+              Planejamento
+            </button>
+          </div>
+        </nav>
+
+        <div class="tools-topbar-actions">
+          <button type="button" class="tools-install-btn" id="btn-install-pwa" hidden title="Instalar aplicativo no dispositivo" aria-label="Instalar aplicativo">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span class="tools-btn-label">Instalar</span>
+          </button>
+          <button type="button" class="tools-icon-btn tools-data-btn" id="btn-open-data" title="Exportar / Importar dados e .ufopgrade">
+            <span class="tools-btn-label">Dados</span>
+          </button>
+          <div class="tools-palette-wrap" id="tools-palette-wrap">
+            <button type="button" class="tools-palette-trigger" id="btn-palette-trigger" aria-haspopup="listbox" aria-expanded="false" title="Trocar paleta tonal" aria-label="Trocar paleta tonal">
+              <span class="tools-palette-dot" aria-hidden="true"></span>
+            </button>
+            <div class="tools-palette-menu" id="tools-palette-menu" role="listbox" aria-label="Paleta tonal" hidden></div>
+          </div>
+          <button type="button" class="tools-icon-btn" id="btn-theme-toggle" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro"></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="tools-toast" id="tools-toast" role="status" aria-live="polite" hidden></div>
+
+    <main class="tools-main">
+      <div class="tools-loading" id="tools-loading">
+        <div class="tools-spinner" aria-hidden="true"></div>
+        <p>Carregando matrizes e ofertas da UFOP...</p>
+      </div>
+
+      <!-- ================================================================
+           ABA 1: GRADE DINÂMICA INTERATIVA
+           ================================================================ -->
+      <section class="tools-view" id="view-grade" role="tabpanel" aria-labelledby="tab-grade" hidden>
+        <div class="grade-hero-card">
+          <div class="grade-hero-top">
+            <div class="grade-course-info">
+              <div class="grade-course-badges" id="grade-course-badges"></div>
+              <h1 class="grade-course-title" id="grade-course-title">Carregando matriz...</h1>
+              <p class="grade-course-meta" id="grade-course-meta"></p>
+            </div>
+            <div class="grade-hero-actions">
+              <button type="button" class="btn-ghost-va" id="btn-edit-ra" title="Informar ou ajustar sua matrícula (RA) para sugerir a vigência curricular">Informar RA</button>
+              <button type="button" class="btn-primary-va" id="btn-pick-matrix">Trocar curso / matriz</button>
+              <button type="button" class="btn-ghost-va" id="btn-clear-grid">Limpar</button>
+            </div>
+          </div>
+
+          <div class="grade-progress-row">
+            <div class="grade-progress-stats">
+              <strong class="grade-percent" id="grade-percent">0%</strong>
+              <span class="grade-hours" id="grade-hours">0h / 0h na grade</span>
+              <span class="grade-counts" id="grade-counts">0 / 0 disciplinas</span>
+            </div>
+            <div class="grade-progress-bar" aria-hidden="true">
+              <div class="grade-progress-fill" id="grade-progress-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grade-toolbar">
+          <div class="search-field">
+            <input type="search" id="grade-search" placeholder="Buscar disciplina por código ou nome..." autocomplete="off" />
+          </div>
+
+          <div class="pill-group" id="grade-status-filters" role="group" aria-label="Filtrar por status">
+            <button type="button" class="filter-pill is-active" data-status="all">Todas</button>
+            <button type="button" class="filter-pill" data-status="AVAILABLE">Disponíveis</button>
+            <button type="button" class="filter-pill" data-status="COMPLETED">Concluídas</button>
+            <button type="button" class="filter-pill" data-status="LOCKED">Bloqueadas</button>
+          </div>
+
+          <div class="pill-group grade-layout-toggle" role="group" aria-label="Layout da grade">
+            <button type="button" class="filter-pill" id="btn-layout-horizontal" data-layout="horizontal">Colunas</button>
+            <button type="button" class="filter-pill" id="btn-layout-vertical" data-layout="vertical">Lista</button>
+          </div>
+        </div>
+
+        <div class="grade-validity-banner" id="grade-validity-banner" hidden></div>
+
+        <div class="grade-feedback-banner" id="grade-feedback" hidden></div>
+
+        <div class="grade-board" id="grade-board"></div>
+      </section>
+
+      <!-- ================================================================
+           ABA 2: PLANEJAMENTO DE SEMESTRE
+           ================================================================ -->
+      <section class="tools-view" id="view-planner" role="tabpanel" aria-labelledby="tab-planner" hidden>
+        <div class="planner-header-card">
+          <div class="planner-scenario-row">
+            <div class="planner-scenario-picker">
+              <label for="planner-scenario-select" class="sr-only">Cenário ativo</label>
+              <select id="planner-scenario-select" class="va-select"></select>
+              <button type="button" class="btn-ghost-va btn-sm" id="btn-scenario-new" title="Criar novo cenário">+ Novo</button>
+              <button type="button" class="btn-ghost-va btn-sm" id="btn-scenario-dup" title="Duplicar cenário atual">Duplicar</button>
+              <button type="button" class="btn-ghost-va btn-sm" id="btn-scenario-rename" title="Renomear cenário">Renomear</button>
+              <button type="button" class="btn-ghost-va btn-sm btn-danger-ghost" id="btn-scenario-delete" title="Excluir cenário">Excluir</button>
+            </div>
+
+            <div class="planner-metrics-row">
+              <button type="button" class="metric-chip" id="btn-planner-maxhours" title="Ajustar limite de horas semanais">
+                <span id="planner-hours-label">0h / 24h sem</span>
+              </button>
+              <span class="metric-chip" id="planner-count-chip">0 disciplinas</span>
+              <button type="button" class="metric-chip metric-chip-danger" id="btn-planner-conflicts" hidden>
+                <span id="planner-conflicts-label">0 conflitos</span>
+              </button>
+              <button type="button" class="btn-primary-va btn-sm" id="btn-planner-combine">Combinar turmas</button>
+            </div>
+          </div>
+
+          <div class="planner-combinations-bar" id="planner-combinations-bar" hidden>
+            <span class="combo-info" id="planner-combo-info">Combinação 1 de 1</span>
+            <div class="combo-actions">
+              <button type="button" class="btn-ghost-va btn-sm" id="btn-combo-prev">◀ Anterior</button>
+              <button type="button" class="btn-ghost-va btn-sm" id="btn-combo-next">Próxima ▶</button>
+              <button type="button" class="btn-ghost-va btn-sm" id="btn-combo-close">Fechar</button>
+            </div>
+          </div>
+
+          <div class="planner-mobile-tabs" id="planner-mobile-tabs" role="tablist" aria-label="Visualização mobile do planejamento">
+            <button type="button" class="mobile-subtab is-active" role="tab" data-subtab="grid" aria-selected="true" aria-controls="planner-grid-pane">Grade Semanal</button>
+            <button type="button" class="mobile-subtab" role="tab" data-subtab="catalog" aria-selected="false" aria-controls="planner-catalog-pane" id="mobile-tab-catalog">Catálogo</button>
+          </div>
+        </div>
+
+        <div class="planner-workspace" id="planner-workspace" data-mobile-pane="grid">
+          <!-- Coluna Esquerda: Grade Semanal -->
+          <div class="planner-grid-pane" id="planner-grid-pane">
+            <div class="planner-grid-toolbar">
+              <div class="pill-group" id="planner-turno-filters" role="group" aria-label="Filtrar por turno">
+                <button type="button" class="filter-pill is-active" data-turno="all">Todos</button>
+                <button type="button" class="filter-pill" data-turno="manha">Manhã</button>
+                <button type="button" class="filter-pill" data-turno="tarde">Tarde</button>
+                <button type="button" class="filter-pill" data-turno="noite">Noite</button>
+              </div>
+
+              <div class="planner-grid-modes">
+                <button type="button" class="filter-pill" id="btn-block-mode" aria-pressed="false" title="Ative para clicar em horários vazios e marcá-los como indisponíveis">
+                  Bloquear horários
+                </button>
+                <button type="button" class="filter-pill is-active" id="btn-clear-slot-filter" hidden></button>
+              </div>
+            </div>
+
+            <div class="planner-legend">
+              <span class="legend-item"><i class="legend-dot legend-planned"></i>Planejada</span>
+              <span class="legend-item"><i class="legend-dot legend-enrolled"></i>Travada</span>
+              <span class="legend-item"><i class="legend-dot legend-conflict"></i>Conflito</span>
+              <span class="legend-item"><i class="legend-dot legend-blocked"></i>Bloqueado</span>
+            </div>
+
+            <div class="planner-grid-scroll">
+              <div class="planner-timetable" id="planner-timetable"></div>
+            </div>
+          </div>
+
+          <!-- Coluna Direita: Catálogo de Ofertas -->
+          <aside class="planner-catalog-pane" id="planner-catalog-pane">
+            <div class="catalog-controls">
+              <div class="search-field">
+                <input type="search" id="planner-search" placeholder="Buscar código, disciplina, professor ou prédio..." autocomplete="off" />
+              </div>
+
+              <div class="catalog-filters-row">
+                <div class="pill-group catalog-scope-group" id="planner-scope-filters" role="group" aria-label="Escopo das disciplinas">
+                  <button type="button" class="filter-pill is-active" data-scope="course_electives">Meu curso + Eletivas</button>
+                  <button type="button" class="filter-pill" data-scope="course">Obrigatórias</button>
+                  <button type="button" class="filter-pill" data-scope="electives">Eletivas</button>
+                  <button type="button" class="filter-pill" data-scope="facultatives">Facultativas (UFOP)</button>
+                </div>
+
+                <div class="pill-group" id="planner-catalog-filters" role="group" aria-label="Filtrar catálogo">
+                  <button type="button" class="filter-pill is-active" data-cfilter="available">Disponíveis</button>
+                  <button type="button" class="filter-pill" data-cfilter="no_conflict">Sem conflito</button>
+                  <button type="button" class="filter-pill" data-cfilter="selected">No plano</button>
+                  <button type="button" class="filter-pill" data-cfilter="all">Todas</button>
+                </div>
+
+                <select id="planner-dept-select" class="va-select catalog-dept-select" aria-label="Filtrar por departamento">
+                  <option value="ALL">Todos os departamentos</option>
+                </select>
+              </div>
+
+              <div class="catalog-status-line" id="catalog-status-line"></div>
+            </div>
+
+            <div class="catalog-list" id="planner-catalog-list"></div>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal Genérico (Seletor de Matriz, Concluir Período, Detalhes de Turma, Conflitos, Backup) -->
+  <div class="va-modal-backdrop" id="va-modal-backdrop" hidden>
+    <div class="va-modal-card" id="va-modal-card" role="dialog" aria-modal="true" aria-labelledby="va-modal-title" tabindex="-1">
+      <div class="va-modal-header">
+        <h2 class="va-modal-title" id="va-modal-title"></h2>
+        <button type="button" class="va-modal-close" id="va-modal-close" aria-label="Fechar">×</button>
+      </div>
+      <div class="va-modal-body" id="va-modal-body"></div>
+      <div class="va-modal-footer" id="va-modal-footer"></div>
+    </div>
+  </div>
+
+  <input type="file" id="va-file-input" accept=".json,application/json" hidden />
+
+  <script src="./js/storage.js"></script>
+  <script src="./js/title-case.js"></script>
+  <script src="./js/curriculum-engine.js"></script>
+  <script src="./js/planner-engine.js"></script>
+  <script src="./js/pwa.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
