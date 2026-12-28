@@ -5,6 +5,10 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createOfferingsSyncService } from "./server/ufop-offerings-fetcher.mjs";
+import { createAcademicRuntime } from "./mcp/engine-loader.mjs";
+import { createMcpCapabilities } from "./mcp/tools.mjs";
+import { createMcpDispatcher } from "./mcp/protocol.mjs";
 
 const gzipAsync = promisify(zlib.gzip);
 
@@ -92,8 +96,38 @@ function isPathInside(rootDir, candidatePath) {
   );
 }
 
-export function createAppServer({ publicDir = DEFAULT_PUBLIC_DIR } = {}) {
+async function sendJsonResponse(req, res, statusCode, payloadObj, extraHeaders = {}) {
+  const raw = Buffer.from(JSON.stringify(payloadObj), "utf8");
+  const acceptEncoding = String(req.headers["accept-encoding"] || "");
+  const useGzip = raw.length >= 1024 && /\bgzip\b/i.test(acceptEncoding);
+  const body = useGzip ? await gzipAsync(raw) : raw;
+  const headers = {
+    ...securityHeaders(),
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    Vary: "Accept-Encoding",
+    ...extraHeaders,
+    "Content-Length": body.length
+  };
+  if (useGzip) headers["Content-Encoding"] = "gzip";
+  res.writeHead(statusCode, headers);
+  res.end((req.method || "GET").toUpperCase() === "HEAD" ? undefined : body);
+}
+
+export function createAppServer({
+  publicDir = DEFAULT_PUBLIC_DIR,
+  offeringsService = null,
+  publicBaseUrl = process.env.PUBLIC_BASE_URL || "https://vida-academica-ufop.cloud.run"
+} = {}) {
   const resolvedPublicDir = path.resolve(publicDir);
+  const resolvedOfferingsService = offeringsService || createOfferingsSyncService();
+  const academicRuntime = createAcademicRuntime({
+    publicDir: resolvedPublicDir,
+    offeringsService: resolvedOfferingsService
+  });
+  const mcpCapabilities = createMcpCapabilities(academicRuntime, { publicBaseUrl });
+  const mcpDispatcher = createMcpDispatcher(mcpCapabilities);
+
   // Bounded in-memory cache (public/ has ~28 static files) to avoid re-reading & re-gzipping 2.17MB JSON per request
   const responseCache = new Map();
 
@@ -118,16 +152,6 @@ export function createAppServer({ publicDir = DEFAULT_PUBLIC_DIR } = {}) {
   return http.createServer(async (req, res) => {
     try {
       const method = (req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        res.writeHead(405, {
-          ...securityHeaders(),
-          Allow: "GET, HEAD",
-          "Content-Type": "text/plain; charset=utf-8"
-        });
-        res.end("Method Not Allowed");
-        return;
-      }
-
       const rawUrl = req.url || "/";
       let parsedUrl;
       try {
@@ -150,6 +174,22 @@ export function createAppServer({ publicDir = DEFAULT_PUBLIC_DIR } = {}) {
           "Content-Type": "text/plain; charset=utf-8"
         });
         res.end("Bad Request");
+        return;
+      }
+
+      // ── MCP Endpoint (Streamable HTTP: GET/POST/DELETE/OPTIONS) ───────────
+      if (pathname === "/mcp" || pathname === "/mcp/") {
+        await mcpDispatcher.handleHttpRequest(req, res, securityHeaders());
+        return;
+      }
+
+      if (method !== "GET" && method !== "HEAD") {
+        res.writeHead(405, {
+          ...securityHeaders(),
+          Allow: "GET, HEAD",
+          "Content-Type": "text/plain; charset=utf-8"
+        });
+        res.end("Method Not Allowed");
         return;
       }
 
@@ -185,17 +225,92 @@ export function createAppServer({ publicDir = DEFAULT_PUBLIC_DIR } = {}) {
       }
 
       if (pathname === "/healthz") {
-        const payload = JSON.stringify({ status: "ok" });
-        res.writeHead(200, {
-          ...securityHeaders(),
-          "Content-Type": "application/json; charset=utf-8",
-          "Cache-Control": "no-store",
-          "Content-Length": Buffer.byteLength(payload)
-        });
-        res.end(method === "HEAD" ? undefined : payload);
+        await sendJsonResponse(req, res, 200, { status: "ok" });
         return;
       }
 
+      // ── Live UFOP Offerings API ───────────────────────────────────────────
+      if (pathname === "/api/offerings/semesters") {
+        try {
+          const force = parsedUrl.searchParams.get("force") === "1";
+          const semInfo = await resolvedOfferingsService.listSemesters({ force });
+          await sendJsonResponse(req, res, 200, {
+            ...semInfo,
+            cache: resolvedOfferingsService.getCacheSummary()
+          });
+        } catch (err) {
+          await sendJsonResponse(req, res, 502, {
+            error: "UFOP_UNREACHABLE",
+            message: err instanceof Error ? err.message : "Não foi possível consultar o Zeppelin10 da UFOP.",
+            cache: resolvedOfferingsService.getCacheSummary()
+          });
+        }
+        return;
+      }
+
+      if (pathname === "/api/offerings/live") {
+        try {
+          const semester = (parsedUrl.searchParams.get("semester") || "").trim();
+          const force = parsedUrl.searchParams.get("force") === "1";
+          const result = await resolvedOfferingsService.syncOfferings({ semester, force });
+          await sendJsonResponse(req, res, 200, {
+            fromCache: result.fromCache,
+            fetchedAt: result.fetchedAt,
+            catalog: result.catalog
+          });
+        } catch (err) {
+          await sendJsonResponse(req, res, 502, {
+            error: "UFOP_SYNC_FAILED",
+            message: err instanceof Error ? err.message : "Falha ao puxar ofertas do site da UFOP."
+          });
+        }
+        return;
+      }
+
+      if (pathname === "/api/offerings/sync") {
+        const semester = (parsedUrl.searchParams.get("semester") || "").trim();
+        const force = parsedUrl.searchParams.get("force") === "1";
+
+        res.writeHead(200, {
+          ...securityHeaders(),
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-store",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no"
+        });
+
+        let closed = false;
+        req.on("close", () => {
+          closed = true;
+        });
+
+        const sendEvent = (eventName, dataObj) => {
+          if (closed || res.writableEnded) return;
+          res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
+        };
+
+        try {
+          const result = await resolvedOfferingsService.syncOfferings({
+            semester,
+            force,
+            onProgress: (evt) => sendEvent("progress", evt)
+          });
+          sendEvent("complete", {
+            fromCache: result.fromCache,
+            fetchedAt: result.fetchedAt,
+            catalog: result.catalog
+          });
+        } catch (err) {
+          sendEvent("sync_error", {
+            message: err instanceof Error ? err.message : "Falha ao sincronizar ofertas com o Zeppelin10 UFOP."
+          });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // ── Static Assets & PWA Shell ─────────────────────────────────────────
       let relPath = pathname.replace(/^\/+/, "");
       if (!relPath) {
         relPath = "index.html";
@@ -311,7 +426,7 @@ if (isMain) {
   const server = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Vida Academica UFOP Web App listening on http://${host}:${port}`);
+    console.log(`Vida Academica UFOP Web App + MCP listening on http://${host}:${port}`);
   });
 
   const shutdown = (signal) => {

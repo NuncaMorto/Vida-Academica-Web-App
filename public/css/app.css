@@ -84,9 +84,10 @@ body {
 }
 
 .tools-topbar-inner {
-  max-width: 1480px;
+  width: 100%;
+  max-width: none;
   margin: 0 auto;
-  padding: 10px 20px;
+  padding: 10px clamp(14px, 1.6vw, 28px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -298,11 +299,21 @@ body {
 }
 
 .tools-main {
-  max-width: 1480px;
   width: 100%;
+  max-width: none;
   margin: 0 auto;
-  padding: 18px 20px 44px;
+  padding: 16px clamp(14px, 1.6vw, 28px) 28px;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tools-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .tools-loading {
@@ -673,13 +684,80 @@ body {
   background: var(--va-surface-2);
 }
 
+.grade-board-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.grade-scroll-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 18;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--va-hairline-strong);
+  background: color-mix(in srgb, var(--va-surface-1) 92%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--va-ink);
+  box-shadow: var(--va-shadow-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 1rem;
+  font-weight: 800;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease, transform 0.14s ease;
+}
+
+.grade-scroll-btn:hover {
+  background: var(--va-primary);
+  border-color: var(--va-primary);
+  color: var(--va-on-primary);
+  transform: translateY(-50%) scale(1.05);
+}
+
+.grade-scroll-btn.is-left {
+  left: 8px;
+}
+
+.grade-scroll-btn.is-right {
+  right: 8px;
+}
+
 .grade-board.is-horizontal {
   display: flex;
   align-items: flex-start;
   gap: 14px;
   overflow-x: auto;
-  padding-bottom: 12px;
+  overflow-y: visible;
+  padding: 2px 2px 14px;
+  scroll-behavior: smooth;
+  scrollbar-gutter: stable;
   -webkit-overflow-scrolling: touch;
+}
+
+.grade-board.is-horizontal::-webkit-scrollbar {
+  height: 8px;
+}
+
+.grade-board.is-horizontal::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--va-surface-2) 42%, transparent);
+  border-radius: 999px;
+}
+
+.grade-board.is-horizontal::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--va-highlight) 32%, transparent);
+  border-radius: 999px;
+}
+
+.grade-board.is-horizontal::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--va-highlight) 58%, transparent);
 }
 
 .grade-board.is-vertical {
@@ -697,8 +775,8 @@ body {
 }
 
 .grade-board.is-horizontal .period-column {
-  flex: 0 0 264px;
-  width: 264px;
+  flex: 1 0 clamp(236px, 15.5vw, 286px);
+  max-width: 320px;
 }
 
 .grade-board.is-vertical .period-column {
@@ -980,9 +1058,11 @@ button.metric-chip:hover {
 
 .planner-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(340px, 0.95fr);
+  grid-template-columns: minmax(0, 1.45fr) clamp(380px, 34vw, 560px);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
 }
 
 .planner-grid-pane,
@@ -1168,8 +1248,8 @@ button.metric-chip:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: calc(100dvh - 150px);
-  min-height: 460px;
+  max-height: calc(100dvh - 168px);
+  min-height: 500px;
 }
 
 .catalog-controls {
@@ -1661,4 +1741,146 @@ button.metric-chip:hover {
   .tools-install-btn {
     padding: 0 9px;
   }
+  .grade-scroll-btn {
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+   Remaining Summary, Live UFOP Sync & MCP / AI Modal Enhancements
+   ========================================================================== */
+
+.grade-remaining-pill {
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: var(--va-radius-chip);
+  background: color-mix(in srgb, var(--va-primary) 12%, var(--va-surface-2));
+  color: var(--va-highlight);
+  border: 1px solid color-mix(in srgb, var(--va-primary) 26%, transparent);
+}
+
+.grade-cache-indicator {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--va-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.grade-cache-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--va-success-fg);
+  flex-shrink: 0;
+}
+
+.planner-remaining-banner {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--va-primary) 8%, var(--va-surface-2));
+  border: 1px solid color-mix(in srgb, var(--va-primary) 24%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--va-ink);
+}
+
+.planner-remaining-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.planner-remaining-missing-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+}
+
+.ufop-sync-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--va-surface-2);
+  border: 1px solid var(--va-hairline);
+}
+
+.ufop-sync-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--va-canvas);
+  overflow: hidden;
+}
+
+.ufop-sync-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--va-primary);
+  transition: width 160ms ease;
+}
+
+.ufop-sync-status {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--va-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mcp-code-block {
+  margin: 0;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--va-hairline-strong);
+  background: var(--va-canvas);
+  color: var(--va-ink);
+  font-family: var(--va-font-mono);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.mcp-endpoint-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-endpoint-row .va-input {
+  font-family: var(--va-font-mono);
+  font-size: 0.78rem;
+}
+
+.tools-ai-btn {
+  border-color: color-mix(in srgb, var(--va-primary) 35%, var(--va-hairline-strong));
+  color: var(--va-highlight);
+}
+
+.btn-ufop-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-ufop-sync.is-syncing svg {
+  animation: vaSpin 0.9s linear infinite;
+}
+
+.ufop-sync-force-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
 }

@@ -192,24 +192,43 @@
   overflow-x: clip !important;
 }
 
-/* Custom subtle scrollbars when active */
+/* Custom subtle scrollbars when active (WebKit/Blink + Firefox fallback) */
 :root[data-va-enabled="true"][data-va-mode] ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 7px;
+  height: 7px;
 }
 
 :root[data-va-enabled="true"][data-va-mode] ::-webkit-scrollbar-track {
-  background: var(--va-canvas);
+  background: transparent;
+  margin: 4px;
 }
 
 :root[data-va-enabled="true"][data-va-mode] ::-webkit-scrollbar-thumb {
-  background: var(--va-hairline-strong);
+  background: color-mix(in srgb, var(--va-highlight) 26%, transparent);
   border-radius: var(--va-radius-chip);
-  border: 2px solid var(--va-canvas);
+  border: 1px solid transparent;
+  background-clip: content-box;
+  transition: background-color 140ms ease;
 }
 
 :root[data-va-enabled="true"][data-va-mode] ::-webkit-scrollbar-thumb:hover {
-  background: var(--va-muted);
+  background: color-mix(in srgb, var(--va-highlight) 52%, transparent);
+}
+
+:root[data-va-enabled="true"][data-va-mode] ::-webkit-scrollbar-thumb:active {
+  background: var(--va-primary);
+}
+
+:root[data-va-enabled="true"][data-va-mode] ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :root[data-va-enabled="true"][data-va-mode],
+  :root[data-va-enabled="true"][data-va-mode] * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--va-highlight) 32%, transparent) transparent;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

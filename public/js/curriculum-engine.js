@@ -1109,6 +1109,66 @@
       .map((x) => x.m);
   }
 
+  function getRemainingCourses(matrix, completedCodes) {
+    if (!matrix) {
+      return {
+        remainingCount: 0,
+        remainingHours: 0,
+        remainingMandatoryCount: 0,
+        remainingElectivesCount: 0,
+        available: [],
+        locked: [],
+        allRemaining: [],
+        allRemainingCodes: new Set()
+      };
+    }
+
+    const statuses = evaluateAllStatuses(matrix, completedCodes);
+    const statusByCode = new Map(statuses.map((s) => [normalizeCode(s.code), s]));
+    const available = [];
+    const locked = [];
+    const allRemaining = [];
+    const allRemainingCodes = new Set();
+    let remainingHours = 0;
+    let remainingMandatoryCount = 0;
+    let remainingElectivesCount = 0;
+
+    for (const course of matrix.courses || []) {
+      const norm = normalizeCode(course.code);
+      const st = statusByCode.get(norm) || { status: "LOCKED", missingPrerequisites: [], missingHours: 0 };
+      if (st.status === "COMPLETED") continue;
+      const entry = {
+        ...course,
+        status: st.status,
+        missingPrerequisites: st.missingPrerequisites || [],
+        missingHours: st.missingHours || 0
+      };
+      allRemaining.push(entry);
+      allRemainingCodes.add(norm);
+      remainingHours += course.workloadHours;
+      if (course.isElective) remainingElectivesCount += 1;
+      else remainingMandatoryCount += 1;
+      if (st.status === "AVAILABLE") available.push(entry);
+      else locked.push(entry);
+    }
+
+    const byPeriodThenCode = (a, b) => a.period - b.period || a.code.localeCompare(b.code);
+    available.sort(byPeriodThenCode);
+    locked.sort(byPeriodThenCode);
+    allRemaining.sort(byPeriodThenCode);
+
+    return {
+      remainingCount: allRemaining.length,
+      remainingHours,
+      remainingMandatoryCount,
+      remainingElectivesCount,
+      available,
+      locked,
+      allRemaining,
+      allRemainingCodes
+    };
+  }
+
   globalThis.VACurriculumEngine = {
     stripDiacriticsLower,
     normalizeCode,
@@ -1127,6 +1187,7 @@
     toggleCourse,
     completePeriod,
     summarize,
+    getRemainingCourses,
     getCourseRelationships,
     resolveMatrixVersion,
     searchMatrices

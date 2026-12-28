@@ -74,6 +74,8 @@
     matrices: [],
     legacyReferencesIndex: new Map(),
     catalog: null,
+    catalogSource: "bundled", // 'bundled' | 'ufop_live' | 'imported'
+    catalogFetchedAt: "",
     hasImportedCatalog: false,
 
     // Grade Dinâmica persisted + UI state
@@ -95,7 +97,7 @@
     },
     plannerMobilePane: "grid",
     plannerTurno: "all",
-    plannerScope: "course_electives",
+    plannerScope: "remaining",
     plannerCatalogFilter: "available",
     plannerDept: "ALL",
     plannerSearch: "",
@@ -104,12 +106,14 @@
     plannerExpandedCode: null,
     plannerCatalogLimit: 50,
     plannerCombinations: null,
-    plannerComboIndex: 0
+    plannerComboIndex: 0,
+    showMissingOfferings: false
   };
 
   let toastTimer = null;
   let pendingFileMode = null;
   let lastFocusedBeforeModal = null;
+  let activeSyncEventSource = null;
 
   // ── Cached DOM Elements ───────────────────────────────────────────────────
   const dom = {
@@ -120,6 +124,7 @@
     viewPlanner: document.getElementById("view-planner"),
     loading: document.getElementById("tools-loading"),
     toast: document.getElementById("tools-toast"),
+    btnOpenMcp: document.getElementById("btn-open-mcp"),
     btnOpenData: document.getElementById("btn-open-data"),
     btnPaletteTrigger: document.getElementById("btn-palette-trigger"),
     paletteMenu: document.getElementById("tools-palette-menu"),
@@ -132,17 +137,23 @@
     gradePercent: document.getElementById("grade-percent"),
     gradeHours: document.getElementById("grade-hours"),
     gradeCounts: document.getElementById("grade-counts"),
+    gradeRemainingPill: document.getElementById("grade-remaining-pill"),
+    gradeCacheLabel: document.getElementById("grade-cache-label"),
     gradeProgressFill: document.getElementById("grade-progress-fill"),
     gradeSearch: document.getElementById("grade-search"),
     gradeStatusFilters: document.getElementById("grade-status-filters"),
+    filterPillRemaining: document.getElementById("filter-pill-remaining"),
     btnLayoutHoriz: document.getElementById("btn-layout-horizontal"),
     btnLayoutVert: document.getElementById("btn-layout-vertical"),
+    btnPlanRemaining: document.getElementById("btn-plan-remaining"),
     btnEditRa: document.getElementById("btn-edit-ra"),
     btnPickMatrix: document.getElementById("btn-pick-matrix"),
     btnClearGrid: document.getElementById("btn-clear-grid"),
     gradeValidityBanner: document.getElementById("grade-validity-banner"),
     gradeFeedback: document.getElementById("grade-feedback"),
     gradeBoard: document.getElementById("grade-board"),
+    btnGradeScrollLeft: document.getElementById("btn-grade-scroll-left"),
+    btnGradeScrollRight: document.getElementById("btn-grade-scroll-right"),
 
     // Planejamento
     scenarioSelect: document.getElementById("planner-scenario-select"),
@@ -155,6 +166,7 @@
     countChip: document.getElementById("planner-count-chip"),
     btnConflicts: document.getElementById("btn-planner-conflicts"),
     conflictsLabel: document.getElementById("planner-conflicts-label"),
+    btnSyncUfop: document.getElementById("btn-sync-ufop"),
     btnCombine: document.getElementById("btn-planner-combine"),
     combosBar: document.getElementById("planner-combinations-bar"),
     comboInfo: document.getElementById("planner-combo-info"),
@@ -170,8 +182,10 @@
     timetable: document.getElementById("planner-timetable"),
     plannerSearch: document.getElementById("planner-search"),
     scopeFilters: document.getElementById("planner-scope-filters"),
+    scopePillRemaining: document.getElementById("scope-pill-remaining"),
     catalogFilters: document.getElementById("planner-catalog-filters"),
     deptSelect: document.getElementById("planner-dept-select"),
+    plannerRemainingBanner: document.getElementById("planner-remaining-banner"),
     catalogStatusLine: document.getElementById("catalog-status-line"),
     catalogList: document.getElementById("planner-catalog-list"),
 
@@ -219,6 +233,13 @@
   }
 
   function closeModal() {
+    if (activeSyncEventSource) {
+      try {
+        activeSyncEventSource.close();
+      } catch (_) {}
+      activeSyncEventSource = null;
+      dom.btnSyncUfop?.classList.remove("is-syncing");
+    }
     dom.modalBackdrop.hidden = true;
     dom.modalBody.replaceChildren();
     dom.modalFooter.replaceChildren();
@@ -310,10 +331,73 @@
     return CE.sanitizeCompleted(matrix, Array.isArray(raw) ? raw : []);
   }
 
+  function formatShortTimestamp(iso) {
+    if (!iso) return "";
+    try {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return "";
+      const dd = String(dt.getDate()).padStart(2, "0");
+      const mm = String(dt.getMonth() + 1).padStart(2, "0");
+      const hh = String(dt.getHours()).padStart(2, "0");
+      const min = String(dt.getMinutes()).padStart(2, "0");
+      return `${dd}/${mm} ${hh}:${min}`;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function updateSemesterSubtitle() {
+    const sem = state.catalog?.semester || "2026/2";
+    if (state.catalogSource === "ufop_live") {
+      const stamp = formatShortTimestamp(state.catalogFetchedAt);
+      dom.semesterSub.textContent = stamp
+        ? `UFOP · ${sem} · Ao vivo (${stamp})`
+        : `UFOP · ${sem} · Atualizado da UFOP`;
+    } else if (state.catalogSource === "imported") {
+      dom.semesterSub.textContent = `UFOP · Semestre ${sem} (Importado)`;
+    } else {
+      dom.semesterSub.textContent = `UFOP · Semestre ${sem}`;
+    }
+  }
+
+  function updateCacheIndicator(customTimeIso) {
+    if (!dom.gradeCacheLabel) return;
+    const stamp = formatShortTimestamp(customTimeIso || VAStorage.readCacheMeta?.().updatedAt);
+    dom.gradeCacheLabel.textContent = stamp ? `Salvo no navegador · ${stamp}` : "Salvo no navegador";
+  }
+
+  async function saveUiPrefs() {
+    await VAStorage.saveToolData("uiPrefs", {
+      activeTab: state.activeTab,
+      gradeStatusFilter: state.gradeStatusFilter,
+      plannerScope: state.plannerScope,
+      plannerCatalogFilter: state.plannerCatalogFilter,
+      plannerTurno: state.plannerTurno,
+      plannerDept: state.plannerDept
+    });
+  }
+
+  function syncFilterPillsUI() {
+    dom.gradeStatusFilters?.querySelectorAll("button[data-status]").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.status === state.gradeStatusFilter)
+    );
+    dom.scopeFilters?.querySelectorAll("button[data-scope]").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.scope === state.plannerScope)
+    );
+    dom.catalogFilters?.querySelectorAll("button[data-cfilter]").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.cfilter === state.plannerCatalogFilter)
+    );
+    dom.turnoFilters?.querySelectorAll("button[data-turno]").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.turno === state.plannerTurno)
+    );
+  }
+
   async function saveGradeState() {
     const res = await VAStorage.saveToolData("dynamicGrid", state.gradePersisted);
     if (res && res.ok === false) {
       showToast("Não foi possível salvar no armazenamento local do navegador.", true);
+    } else {
+      updateCacheIndicator(new Date().toISOString());
     }
   }
 
@@ -344,19 +428,23 @@
     const res = await VAStorage.saveToolData("planner", payload);
     if (res && res.ok === false) {
       showToast("Espaço de armazenamento local esgotado ao salvar o planejamento.", true);
+    } else {
+      updateCacheIndicator(new Date().toISOString());
     }
   }
 
   // ── Tab Switching ─────────────────────────────────────────────────────────
-  function setActiveTab(tab) {
+  function setActiveTab(tab, persistPref = true) {
     state.activeTab = tab === "planner" ? "planner" : "grade";
     dom.tabGrade.setAttribute("aria-selected", state.activeTab === "grade" ? "true" : "false");
     dom.tabPlanner.setAttribute("aria-selected", state.activeTab === "planner" ? "true" : "false");
     dom.viewGrade.hidden = state.activeTab !== "grade";
     dom.viewPlanner.hidden = state.activeTab !== "planner";
-    if (location.hash !== `#${state.activeTab}`) {
+    if (!location.hash.startsWith("#import=") && location.hash !== `#${state.activeTab}`) {
       history.replaceState(null, "", `#${state.activeTab}`);
     }
+    syncFilterPillsUI();
+    if (persistPref) saveUiPrefs();
     if (state.activeTab === "grade") {
       renderGradeView();
     } else {
@@ -376,6 +464,7 @@
     const statuses = CE.evaluateAllStatuses(matrix, completed);
     const statusByCode = new Map(statuses.map((s) => [CE.normalizeCode(s.code), s]));
     const summary = CE.summarize(matrix, completed);
+    const remaining = CE.getRemainingCourses(matrix, completed);
     const effectiveReg = getEffectiveRegistration();
     const studentEntryTerm = effectiveReg ? CE.parseSemesterTerm(effectiveReg) : null;
     const isCompatibleEntry = studentEntryTerm && CE.isTermWithinMatrixValidity(studentEntryTerm, matrix);
@@ -479,7 +568,17 @@
     dom.gradePercent.textContent = `${summary.completionPercent}%`;
     dom.gradeHours.textContent = `${summary.completedHours}h / ${summary.totalGridHours}h na grade`;
     dom.gradeCounts.textContent = `${summary.completedCount} / ${summary.totalCount} disciplinas`;
+    if (dom.gradeRemainingPill) {
+      dom.gradeRemainingPill.textContent =
+        remaining.remainingCount === 0
+          ? "Grade 100% concluída!"
+          : `Faltam ${remaining.remainingCount} disciplina${remaining.remainingCount === 1 ? "" : "s"} · ${remaining.remainingHours}h`;
+    }
+    if (dom.filterPillRemaining) {
+      dom.filterPillRemaining.textContent = `Faltam cursar (${remaining.remainingCount})`;
+    }
     dom.gradeProgressFill.style.width = `${summary.completionPercent}%`;
+    updateCacheIndicator();
 
     // Layout toggle buttons
     const layout = state.gradePersisted.layoutMode === "vertical" ? "vertical" : "horizontal";
@@ -512,7 +611,11 @@
     summary.periods.forEach((pInfo) => {
       const periodCourses = (periodMap.get(pInfo.period) || []).filter((c) => {
         const st = statusByCode.get(CE.normalizeCode(c.code))?.status || "LOCKED";
-        if (state.gradeStatusFilter !== "all" && st !== state.gradeStatusFilter) return false;
+        if (state.gradeStatusFilter === "REMAINING") {
+          if (st === "COMPLETED") return false;
+        } else if (state.gradeStatusFilter !== "all" && st !== state.gradeStatusFilter) {
+          return false;
+        }
         if (searchNorm) {
           const hay = CE.stripDiacriticsLower(`${c.code} ${c.name}`);
           if (!hay.includes(searchNorm)) return false;
@@ -623,6 +726,25 @@
     } else {
       dom.gradeBoard.replaceChildren(...columns);
     }
+    requestAnimationFrame(updateGradeScrollButtons);
+  }
+
+  function updateGradeScrollButtons() {
+    if (!dom.gradeBoard || !dom.btnGradeScrollLeft || !dom.btnGradeScrollRight) return;
+    const isHorizontal = dom.gradeBoard.classList.contains("is-horizontal");
+    if (!isHorizontal) {
+      dom.btnGradeScrollLeft.hidden = true;
+      dom.btnGradeScrollRight.hidden = true;
+      return;
+    }
+    const maxScroll = dom.gradeBoard.scrollWidth - dom.gradeBoard.clientWidth;
+    if (maxScroll <= 8) {
+      dom.btnGradeScrollLeft.hidden = true;
+      dom.btnGradeScrollRight.hidden = true;
+      return;
+    }
+    dom.btnGradeScrollLeft.hidden = dom.gradeBoard.scrollLeft <= 6;
+    dom.btnGradeScrollRight.hidden = dom.gradeBoard.scrollLeft >= maxScroll - 6;
   }
 
   function applyCourseHighlightClasses(matrix) {
@@ -1117,6 +1239,70 @@
     const scopeContext = PE.buildCourseScopeContext(activeMatrix);
     populateDepartmentsSelect(scopeContext);
 
+    const remainingSummary = PE.summarizeRemainingVsOfferings(
+      activeMatrix,
+      completedCodes,
+      offerings,
+      scenario.items
+    );
+
+    if (dom.scopePillRemaining) {
+      dom.scopePillRemaining.textContent = `Faltam cursar (${remainingSummary.totalRemainingMandatory})`;
+    }
+
+    if (dom.plannerRemainingBanner) {
+      if (activeMatrix && remainingSummary.totalRemainingMandatory > 0) {
+        const missingCount = remainingSummary.notOffered.length;
+        const summaryText =
+          `Grade (${activeMatrix.courseCode}): faltam ${remainingSummary.totalRemainingMandatory} obrigatórias · ` +
+          `${remainingSummary.offeredAvailable.length} liberadas` +
+          (remainingSummary.inPlan.length > 0 ? ` · ${remainingSummary.inPlan.length} no plano` : "") +
+          (remainingSummary.offeredBlocked.length > 0 ? ` · ${remainingSummary.offeredBlocked.length} bloqueadas` : "") +
+          (missingCount > 0 ? ` · ${missingCount} sem oferta agora` : "");
+
+        const bannerChildren = [
+          el(
+            "div",
+            { className: "planner-remaining-banner-top" },
+            el("span", { textContent: summaryText }),
+            missingCount > 0
+              ? el("button", {
+                  type: "button",
+                  className: "catalog-course-btn",
+                  textContent: state.showMissingOfferings
+                    ? "Ocultar sem oferta"
+                    : `Ver ${missingCount} sem oferta`,
+                  onClick: () => {
+                    state.showMissingOfferings = !state.showMissingOfferings;
+                    renderPlannerView();
+                  }
+                })
+              : null
+          )
+        ];
+
+        if (state.showMissingOfferings && missingCount > 0) {
+          bannerChildren.push(
+            el(
+              "div",
+              { className: "planner-remaining-missing-list" },
+              remainingSummary.notOffered.map((rec) =>
+                el("span", {
+                  className: "badge-va is-muted",
+                  title: `${rec.code} · ${formatName(rec.name)} (${rec.period}º período)`,
+                  textContent: `${rec.code} (${rec.period}º)`
+                })
+              )
+            )
+          );
+        }
+        dom.plannerRemainingBanner.replaceChildren(...bannerChildren);
+        dom.plannerRemainingBanner.hidden = false;
+      } else {
+        dom.plannerRemainingBanner.hidden = true;
+      }
+    }
+
     const evaluationsByCode = new Map();
     const classificationByCode = new Map();
     offerings.forEach((off) => {
@@ -1444,6 +1630,536 @@
     });
   }
 
+  // ── Live UFOP Offerings Sync Modal (Zeppelin10 via SSE) ──────────────────
+  async function copyToClipboard(text, successMsg) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showToast(successMsg || "Copiado!");
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast(successMsg || "Copiado!");
+      return true;
+    } catch (_) {
+      showToast("Não foi possível copiar automaticamente.", true);
+      return false;
+    }
+  }
+
+  function openUfopSyncModal() {
+    const semSelect = el("select", { className: "va-select" });
+    const currentSem = state.catalog?.semester || "2026/2";
+    semSelect.appendChild(el("option", { value: currentSem, textContent: `${currentSem} (atual)` }));
+
+    const progressWrap = el("div", { className: "ufop-sync-progress-wrap", hidden: true });
+    const progressFill = el("div", { className: "ufop-sync-fill" });
+    const statusText = el("div", { className: "ufop-sync-status", textContent: "Pronto para sincronizar com o Zeppelin10." });
+    progressWrap.append(el("div", { className: "ufop-sync-bar" }, progressFill), statusText);
+
+    const forceCheck = el("input", { type: "checkbox", id: "ufop-sync-force" });
+    const forceLabel = el(
+      "label",
+      { className: "offering-sub ufop-sync-force-label" },
+      forceCheck,
+      "Forçar nova leitura completa no site da UFOP (ignorar cache recente de 30 min)"
+    );
+
+    const btnStart = el("button", {
+      type: "button",
+      className: "btn-primary-va",
+      textContent: "Puxar ofertas da UFOP"
+    });
+
+    const startSync = () => {
+      if (activeSyncEventSource) {
+        try {
+          activeSyncEventSource.close();
+        } catch (_) {}
+        activeSyncEventSource = null;
+      }
+
+      const chosenSem = semSelect.value || currentSem;
+      const force = forceCheck.checked ? "1" : "0";
+      const url = `./api/offerings/sync?semester=${encodeURIComponent(chosenSem)}&force=${force}`;
+
+      btnStart.disabled = true;
+      semSelect.disabled = true;
+      progressWrap.hidden = false;
+      progressFill.style.width = "6%";
+      statusText.textContent = "Conectando ao Zeppelin10 (site oficial da UFOP)...";
+      dom.btnSyncUfop?.classList.add("is-syncing");
+
+      const es = new EventSource(url);
+      activeSyncEventSource = es;
+
+      es.addEventListener("progress", (evt) => {
+        try {
+          const data = JSON.parse(evt.data);
+          if (data.total > 0) {
+            const pct = Math.max(8, Math.min(98, Math.round((data.done / data.total) * 100)));
+            progressFill.style.width = `${pct}%`;
+          }
+          if (data.message) statusText.textContent = data.message;
+        } catch (_) {}
+      });
+
+      es.addEventListener("complete", async (evt) => {
+        try {
+          es.close();
+        } catch (_) {}
+        activeSyncEventSource = null;
+        dom.btnSyncUfop?.classList.remove("is-syncing");
+
+        try {
+          const data = JSON.parse(evt.data);
+          const parsed = PE.parseCatalogStrict(data.catalog);
+          if (!parsed || parsed.offerings.length === 0) {
+            throw new Error("Catálogo retornado pelo site da UFOP está vazio.");
+          }
+          progressFill.style.width = "100%";
+          statusText.textContent = `Salvando ${parsed.courseCount} disciplinas (${parsed.sectionCount} turmas) no cache do navegador...`;
+
+          const persisted = await VAStorage.saveLargeData("liveCatalog", data.catalog);
+          await VAStorage.saveLargeData("importedCatalog", null);
+          state.catalog = parsed;
+          state.catalogSource = "ufop_live";
+          state.catalogFetchedAt = data.fetchedAt || parsed.generatedAt || new Date().toISOString();
+          state.hasImportedCatalog = false;
+          state.plannerCombinations = null;
+          VAStorage.updateCacheMeta({
+            catalogSource: "ufop_live",
+            catalogFetchedAt: state.catalogFetchedAt,
+            catalogSemester: parsed.semester
+          });
+
+          updateSemesterSubtitle();
+          updateCacheIndicator();
+          closeModal();
+          showToast(
+            persisted.ok
+              ? `Ofertas ${parsed.semester} puxadas da UFOP e salvas no cache (${parsed.sectionCount} turmas)!`
+              : `Ofertas ${parsed.semester} carregadas da UFOP (${parsed.sectionCount} turmas).`
+          );
+          renderPlannerView();
+        } catch (err) {
+          btnStart.disabled = false;
+          semSelect.disabled = false;
+          statusText.textContent = err instanceof Error ? err.message : "Erro ao processar ofertas da UFOP.";
+          showToast("Falha ao salvar ofertas puxadas da UFOP.", true);
+        }
+      });
+
+      const handleErr = (msg) => {
+        try {
+          es.close();
+        } catch (_) {}
+        activeSyncEventSource = null;
+        dom.btnSyncUfop?.classList.remove("is-syncing");
+        btnStart.disabled = false;
+        semSelect.disabled = false;
+        statusText.textContent = msg || "Não foi possível conectar ao site da UFOP agora. O catálogo em cache continua disponível.";
+        showToast("Falha ao puxar ofertas da UFOP (mantendo catálogo local).", true);
+      };
+
+      es.addEventListener("sync_error", (evt) => {
+        let msg = "";
+        try {
+          msg = JSON.parse(evt.data)?.message || "";
+        } catch (_) {}
+        handleErr(msg);
+      });
+
+      es.onerror = () => {
+        if (activeSyncEventSource === es) {
+          handleErr("Conexão interrompida ao consultar o Zeppelin10 UFOP.");
+        }
+      };
+    };
+
+    btnStart.addEventListener("click", startSync);
+
+    openModal({
+      title: "Puxar Ofertas do Site da UFOP",
+      bodyNodes: [
+        el("p", {
+          textContent:
+            "Busca as turmas, horários, professores e vagas diretamente do sistema oficial de Horário de Aulas da UFOP (zeppelin10.ufop.br) e guarda tudo no cache local do navegador."
+        }),
+        el(
+          "div",
+          { className: "data-action-card" },
+          el(
+            "div",
+            { className: "data-action-copy" },
+            el("strong", { textContent: "Semestre letivo" }),
+            el("span", { textContent: "Carregando semestres disponíveis no Zeppelin10..." })
+          ),
+          semSelect
+        ),
+        forceLabel,
+        progressWrap
+      ],
+      footerNodes: [
+        el("button", { type: "button", className: "btn-ghost-va", textContent: "Fechar", onClick: closeModal }),
+        btnStart
+      ]
+    });
+
+    // Discover available semesters from UFOP Zeppelin10 in background
+    fetch("./api/offerings/semesters")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        if (!info || !Array.isArray(info.semesters) || info.semesters.length === 0) return;
+        semSelect.replaceChildren();
+        info.semesters.forEach((sem) => {
+          semSelect.appendChild(
+            el("option", {
+              value: sem,
+              textContent: sem === info.selected ? `${sem} (mais recente na UFOP)` : sem
+            })
+          );
+        });
+        if (info.selected) semSelect.value = info.selected;
+      })
+      .catch(() => {});
+  }
+
+  // ── MCP / AI Planning Modal & #import Deep-Link ──────────────────────────
+  function getMcpEndpointUrl() {
+    if (location.protocol === "http:" || location.protocol === "https:") {
+      return `${location.origin}/mcp`;
+    }
+    return "https://vida-academica-ufop.cloud.run/mcp";
+  }
+
+  function buildStudentAiContextPrompt() {
+    const matrix = getActiveMatrix();
+    const completed = getCompletedCodesForMatrix(matrix);
+    const remaining = CE.getRemainingCourses(matrix, completed);
+    const scenario = getActiveScenario();
+    const reg = getEffectiveRegistration();
+
+    const lines = [
+      "Quero planejar meu próximo semestre na UFOP usando o servidor MCP do Vida Acadêmica.",
+      ""
+    ];
+    if (matrix) {
+      lines.push(`- Curso / Matriz: ${matrix.courseName} (${matrix.courseCode}) · ${matrix.curriculumLabel}`);
+      lines.push(`- matrixId: ${matrix.id}`);
+    }
+    if (reg) {
+      lines.push(`- Matrícula / RA: ${reg}`);
+    }
+    lines.push(`- Semestre das ofertas: ${state.catalog?.semester || "2026/2"}`);
+    lines.push(`- Disciplinas concluídas (${completed.length}): ${completed.length > 0 ? completed.join(", ") : "nenhuma marcada ainda"}`);
+    lines.push(
+      `- Faltam cursar (${remaining.remainingCount} · ${remaining.remainingHours}h): ` +
+        (remaining.available.length > 0
+          ? `liberadas agora -> ${remaining.available.map((c) => c.code).join(", ")}`
+          : "verifique get_remaining_offerings")
+    );
+    if ((scenario.blockedSlots || []).length > 0) {
+      lines.push(`- Horários bloqueados: ${scenario.blockedSlots.join(", ")}`);
+    }
+    if ((scenario.items || []).length > 0) {
+      lines.push(
+        `- Itens já no cenário "${scenario.name}": ${scenario.items
+          .map((i) => `${i.code} T.${i.turmaId}${i.status === "ENROLLED" ? " (travada)" : ""}`)
+          .join(", ")}`
+      );
+    }
+    lines.push(`- Limite semanal desejado: ${scenario.maxHours || 24}h`);
+    lines.push("");
+    lines.push(
+      "Use as ferramentas MCP (get_remaining_offerings, plan_semester e generate_webapp_import_link) para sugerir opções sem conflito e me devolver o link 1-clique para importar a grade no Web App."
+    );
+    return lines.join("\n");
+  }
+
+  function openMcpModal() {
+    const mcpUrl = getMcpEndpointUrl();
+    const endpointInput = el("input", {
+      type: "text",
+      className: "va-input",
+      value: mcpUrl,
+      readOnly: true
+    });
+
+    const remoteConfigJson = JSON.stringify(
+      {
+        mcpServers: {
+          "vida-academica-ufop": {
+            url: mcpUrl
+          }
+        }
+      },
+      null,
+      2
+    );
+
+    const claudeDesktopJson = JSON.stringify(
+      {
+        mcpServers: {
+          "vida-academica-ufop": {
+            command: "npx",
+            args: ["-y", "mcp-remote", mcpUrl]
+          }
+        }
+      },
+      null,
+      2
+    );
+
+    openModal({
+      title: "Planejar com IA · Servidor MCP",
+      bodyNodes: [
+        el("p", {
+          textContent:
+            "Conecte sua IA favorita (Claude, Cursor, Antigravity, VS Code Copilot ou ChatGPT) ao servidor MCP do Vida Acadêmica UFOP. A IA consulta sua matriz, vê quais disciplinas faltam cursar ofertadas neste semestre, monta grades sem conflito e devolve um link 1-clique para aplicar aqui."
+        }),
+        el(
+          "div",
+          { className: "data-action-card" },
+          el(
+            "div",
+            { className: "data-action-copy" },
+            el("strong", { textContent: "1. Copie o contexto da sua Grade Dinâmica" }),
+            el("span", { textContent: "Gera um prompt pronto com sua matriz, disciplinas concluídas, pendentes e horários bloqueados (100% privado no seu navegador)." })
+          ),
+          el("button", {
+            type: "button",
+            className: "btn-primary-va btn-sm",
+            textContent: "Copiar contexto para IA",
+            onClick: () => copyToClipboard(buildStudentAiContextPrompt(), "Contexto da grade copiado! Cole na sua IA.")
+          })
+        ),
+        el(
+          "div",
+          { className: "field-group" },
+          el("strong", { textContent: "2. Endpoint MCP Remoto (Streamable HTTP)" }),
+          el(
+            "div",
+            { className: "mcp-endpoint-row" },
+            endpointInput,
+            el("button", {
+              type: "button",
+              className: "btn-ghost-va btn-sm",
+              textContent: "Copiar URL",
+              onClick: () => copyToClipboard(mcpUrl, "URL do servidor MCP copiada!")
+            })
+          )
+        ),
+        el(
+          "div",
+          { className: "field-group" },
+          el(
+            "div",
+            { className: "planner-remaining-banner-top" },
+            el("strong", { textContent: "Cursor / Antigravity / VS Code (HTTP MCP)" }),
+            el("button", {
+              type: "button",
+              className: "catalog-course-btn",
+              textContent: "Copiar JSON",
+              onClick: () => copyToClipboard(remoteConfigJson, "Configuração MCP copiada!")
+            })
+          ),
+          el("pre", { className: "mcp-code-block", textContent: remoteConfigJson })
+        ),
+        el(
+          "div",
+          { className: "field-group" },
+          el(
+            "div",
+            { className: "planner-remaining-banner-top" },
+            el("strong", { textContent: "Claude Desktop (via mcp-remote)" }),
+            el("button", {
+              type: "button",
+              className: "catalog-course-btn",
+              textContent: "Copiar JSON",
+              onClick: () => copyToClipboard(claudeDesktopJson, "Configuração Claude Desktop copiada!")
+            })
+          ),
+          el("pre", { className: "mcp-code-block", textContent: claudeDesktopJson })
+        )
+      ],
+      footerNodes: [
+        el("button", { type: "button", className: "btn-ghost-va", textContent: "Fechar", onClick: closeModal })
+      ]
+    });
+  }
+
+  function decodeBase64UrlUtf8(encoded) {
+    const clean = String(encoded || "").replace(/-/g, "+").replace(/_/g, "/");
+    const padded = clean + "=".repeat((4 - (clean.length % 4)) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function handleImportHashIfPresent() {
+    const hash = String(location.hash || "");
+    if (!hash.startsWith("#import=") || !state.catalog) return false;
+    const rawParam = hash.slice("#import=".length).trim();
+    if (!rawParam || rawParam.length > 32768) {
+      history.replaceState(null, "", "#planner");
+      return false;
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(decodeBase64UrlUtf8(rawParam));
+    } catch (_) {
+      history.replaceState(null, "", "#planner");
+      showToast("Link de importação da IA inválido.", true);
+      return false;
+    }
+
+    if (!payload || payload.v !== 1 || !Array.isArray(payload.i)) {
+      history.replaceState(null, "", "#planner");
+      showToast("Formato de planejamento importado não reconhecido.", true);
+      return false;
+    }
+
+    const offeringsByCode = new Map(state.catalog.offerings.map((o) => [PE.normalizeCode(o.code), o]));
+    const validItems = [];
+    const ignored = [];
+    for (const raw of payload.i) {
+      const code = PE.normalizeCode(raw?.c || raw?.code);
+      const turmaId = String(raw?.t || raw?.turmaId || "").trim();
+      const off = offeringsByCode.get(code);
+      const turma = off ? PE.findTurma(off, turmaId) : null;
+      if (!off || !turma) {
+        if (code) ignored.push(`${code}${turmaId ? "-" + turmaId : ""}`);
+        continue;
+      }
+      validItems.push({
+        code,
+        turmaId: turma.id,
+        status: raw?.s === "E" || raw?.status === "ENROLLED" ? "ENROLLED" : "PLANNED",
+        offering: off,
+        turma
+      });
+    }
+
+    history.replaceState(null, "", "#planner");
+    if (validItems.length === 0) {
+      showToast("Nenhuma turma válida encontrada neste link de importação.", true);
+      return false;
+    }
+
+    const scenarioName = String(payload.n || `Plano IA ${state.catalog.semester}`).slice(0, 60);
+    const maxHours = Math.max(4, Math.min(48, Number(payload.h) || 24));
+    const blockedSlots = Array.isArray(payload.b) ? payload.b.map((s) => String(s || "").trim().toUpperCase()).filter(Boolean) : [];
+    const scenarioItems = validItems.map(({ code, turmaId, status }) => ({ code, turmaId, status }));
+    const previewScenario = { id: "preview", name: scenarioName, maxHours, items: scenarioItems, blockedSlots };
+    const totalHours = PE.computeTotalWeeklyHours(previewScenario, state.catalog.offerings);
+    const conflicts = PE.getConflicts(PE.getPlanOccupancy(previewScenario, state.catalog.offerings));
+
+    const applyImported = async (asNewScenario) => {
+      if (payload.m) {
+        const matchedMatrix = state.matrices.find(
+          (m) => m.id === payload.m || (m.legacyIds || []).includes(payload.m)
+        );
+        if (matchedMatrix) {
+          state.gradePersisted.selectedMatrixId = matchedMatrix.id;
+          if (payload.r && CE.parseSemesterTerm(payload.r)) {
+            state.gradePersisted.manualRegistration = String(payload.r).trim();
+          }
+          await saveGradeState();
+        }
+      }
+
+      if (asNewScenario) {
+        const nextScenario = {
+          id: `plan-ia-${Date.now()}`,
+          name: scenarioName,
+          maxHours,
+          items: scenarioItems,
+          blockedSlots
+        };
+        state.plannerPersisted.scenarios.push(nextScenario);
+        state.plannerPersisted.activeScenarioId = nextScenario.id;
+      } else {
+        const cur = getActiveScenario();
+        const updated = {
+          ...cur,
+          maxHours,
+          items: scenarioItems,
+          blockedSlots: blockedSlots.length > 0 ? blockedSlots : cur.blockedSlots
+        };
+        state.plannerPersisted.scenarios = state.plannerPersisted.scenarios.map((s) =>
+          s.id === cur.id ? updated : s
+        );
+      }
+
+      state.plannerCombinations = null;
+      await savePlannerState();
+      closeModal();
+      setActiveTab("planner");
+      showToast(`Planejamento "${scenarioName}" salvo no cache do navegador!`);
+    };
+
+    const previewRows = validItems.map(({ offering, turma, status }) =>
+      el(
+        "div",
+        { className: "turma-row" },
+        el(
+          "div",
+          { className: "turma-info" },
+          el(
+            "div",
+            { className: "turma-title" },
+            el("span", { textContent: `${offering.code} · T.${turma.label}` }),
+            status === "ENROLLED" ? el("span", { className: "badge-va is-success", textContent: "Travada" }) : null
+          ),
+          el("span", { className: "turma-meta", textContent: formatName(offering.name) }),
+          el("span", { className: "turma-schedule", textContent: turma.rawSchedule || "Sem horário fixo" })
+        )
+      )
+    );
+
+    openModal({
+      title: `Importar Planejamento da IA`,
+      bodyNodes: [
+        el("p", {
+          textContent: `Cenário sugerido: "${scenarioName}" · ${validItems.length} disciplina(s) · ${totalHours}h/sem` +
+            (conflicts.length > 0 ? ` · ⚠ ${conflicts.length} conflito(s)` : " · Sem conflitos!")
+        }),
+        ...previewRows,
+        ignored.length > 0
+          ? el("span", { className: "offering-sub", textContent: `Ignoradas (não ofertadas): ${ignored.join(", ")}` })
+          : null
+      ],
+      footerNodes: [
+        el("button", { type: "button", className: "btn-ghost-va", textContent: "Cancelar", onClick: closeModal }),
+        el("button", {
+          type: "button",
+          className: "btn-ghost-va",
+          textContent: "Aplicar no cenário atual",
+          onClick: () => applyImported(false)
+        }),
+        el("button", {
+          type: "button",
+          className: "btn-primary-va",
+          textContent: "Criar novo cenário",
+          onClick: () => applyImported(true)
+        })
+      ]
+    });
+    return true;
+  }
+
   // ── Export / Import Data Modal ────────────────────────────────────────────
   function downloadJsonFile(filename, dataObj) {
     const blob = new Blob([JSON.stringify(dataObj, null, 2)], { type: "application/json;charset=utf-8" });
@@ -1543,12 +2259,22 @@
             el("span", {
               textContent:
                 `${state.catalog?.courseCount || 0} disciplinas · ${state.catalog?.sectionCount || 0} turmas` +
-                (state.hasImportedCatalog ? " (JSON importado pelo usuário)" : " (embutido offline)")
+                (state.catalogSource === "ufop_live"
+                  ? ` (puxado do site da UFOP${state.catalogFetchedAt ? " em " + formatShortTimestamp(state.catalogFetchedAt) : ""})`
+                  : state.hasImportedCatalog
+                  ? " (JSON importado pelo usuário)"
+                  : " (embutido offline)")
             })
           ),
           el(
             "div",
             { className: "pill-group" },
+            el("button", {
+              type: "button",
+              className: "btn-primary-va btn-sm",
+              textContent: "Puxar do site da UFOP",
+              onClick: () => openUfopSyncModal()
+            }),
             el("button", {
               type: "button",
               className: "btn-ghost-va btn-sm",
@@ -1559,15 +2285,19 @@
                 dom.fileInput.click();
               }
             }),
-            state.hasImportedCatalog
+            state.hasImportedCatalog || state.catalogSource === "ufop_live"
               ? el("button", {
                   type: "button",
                   className: "btn-ghost-va btn-sm btn-danger-ghost",
                   textContent: "Restaurar padrão",
                   onClick: async () => {
                     await VAStorage.saveLargeData("importedCatalog", null);
+                    await VAStorage.saveLargeData("liveCatalog", null);
                     state.hasImportedCatalog = false;
+                    state.catalogSource = "bundled";
+                    state.catalogFetchedAt = "";
                     state.plannerCombinations = null;
+                    VAStorage.updateCacheMeta({ catalogSource: "bundled", catalogFetchedAt: "" });
                     closeModal();
                     await reloadBundledCatalog();
                     showToast("Catálogo embutido restaurado.");
@@ -1599,10 +2329,33 @@
       });
     });
     window.addEventListener("hashchange", () => {
+      if (location.hash.startsWith("#import=")) {
+        handleImportHashIfPresent();
+        return;
+      }
       setActiveTab(location.hash === "#planner" ? "planner" : "grade");
     });
 
+    dom.btnOpenMcp?.addEventListener("click", openMcpModal);
     dom.btnOpenData.addEventListener("click", openDataModal);
+    dom.btnSyncUfop?.addEventListener("click", openUfopSyncModal);
+
+    dom.btnPlanRemaining?.addEventListener("click", () => {
+      state.plannerScope = "remaining";
+      state.plannerCatalogFilter = "available";
+      state.plannerCatalogLimit = 50;
+      setActiveTab("planner");
+      showToast("Mostrando as disciplinas que faltam cursar na sua Grade Dinâmica.");
+    });
+
+    dom.gradeBoard?.addEventListener("scroll", updateGradeScrollButtons, { passive: true });
+    window.addEventListener("resize", updateGradeScrollButtons, { passive: true });
+    dom.btnGradeScrollLeft?.addEventListener("click", () => {
+      dom.gradeBoard.scrollBy({ left: -Math.max(280, Math.round(dom.gradeBoard.clientWidth * 0.65)), behavior: "smooth" });
+    });
+    dom.btnGradeScrollRight?.addEventListener("click", () => {
+      dom.gradeBoard.scrollBy({ left: Math.max(280, Math.round(dom.gradeBoard.clientWidth * 0.65)), behavior: "smooth" });
+    });
     dom.btnPaletteTrigger.addEventListener("click", (e) => {
       e.stopPropagation();
       const willOpen = dom.paletteMenu.hidden;
@@ -1706,6 +2459,7 @@
       dom.gradeStatusFilters.querySelectorAll("button").forEach((b) =>
         b.classList.toggle("is-active", b === btn)
       );
+      saveUiPrefs();
       renderGradeView();
     });
 
@@ -1900,6 +2654,7 @@
       dom.turnoFilters.querySelectorAll("button").forEach((b) =>
         b.classList.toggle("is-active", b === btn)
       );
+      saveUiPrefs();
       renderPlannerView();
     });
 
@@ -1932,6 +2687,7 @@
       dom.scopeFilters.querySelectorAll("button").forEach((b) =>
         b.classList.toggle("is-active", b === btn)
       );
+      saveUiPrefs();
       renderPlannerView();
     });
 
@@ -1943,12 +2699,14 @@
       dom.catalogFilters.querySelectorAll("button").forEach((b) =>
         b.classList.toggle("is-active", b === btn)
       );
+      saveUiPrefs();
       renderPlannerView();
     });
 
     dom.deptSelect.addEventListener("change", () => {
       state.plannerDept = dom.deptSelect.value;
       state.plannerCatalogLimit = 50;
+      saveUiPrefs();
       renderPlannerView();
     });
 
@@ -1970,11 +2728,15 @@
             showToast("Catálogo muito grande para o armazenamento local deste navegador.", true);
             return;
           }
+          await VAStorage.saveLargeData("liveCatalog", null);
           state.catalog = parsed;
           state.hasImportedCatalog = true;
+          state.catalogSource = "imported";
+          state.catalogFetchedAt = new Date().toISOString();
           state.plannerCombinations = null;
+          VAStorage.updateCacheMeta({ catalogSource: "imported", catalogFetchedAt: state.catalogFetchedAt });
           populateDepartmentsSelect();
-          dom.semesterSub.textContent = `UFOP · Semestre ${parsed.semester} (Importado)`;
+          updateSemesterSubtitle();
           closeModal();
           showToast(`Ofertas ${parsed.semester} importadas (${parsed.sectionCount} turmas)!`);
           renderPlannerView();
@@ -2048,16 +2810,17 @@
     const json = await resp.json();
     state.catalog = PE.parseCatalogStrict(json);
     state.hasImportedCatalog = false;
+    state.catalogSource = "bundled";
+    state.catalogFetchedAt = state.catalog?.generatedAt || "";
     populateDepartmentsSelect();
-    if (state.catalog?.semester) {
-      dom.semesterSub.textContent = `UFOP · Semestre ${state.catalog.semester}`;
-    }
+    updateSemesterSubtitle();
   }
 
   async function init() {
     // Apply synchronous theme immediately before async storage/data loads (Zero-FOUC)
     const syncCached = VAStorage.readSyncCache();
     applyThemeSettings(syncCached || VAStorage.DEFAULTS);
+    VAStorage.requestPersistentStorage?.();
 
     const settings = await VAStorage.getSettings();
     applyThemeSettings(settings);
@@ -2088,13 +2851,16 @@
     bindEvents();
 
     try {
-      const [savedGrade, savedPlanner, importedCatalogRaw, currentMatResp, histMatResp] = await Promise.all([
-        VAStorage.getToolData("dynamicGrid", null),
-        VAStorage.getToolData("planner", null),
-        VAStorage.getLargeData("importedCatalog"),
-        fetch(VAStorage.getRuntimeUrl("assets/data/ufop_matrizes_2026_2.json")),
-        fetch(VAStorage.getRuntimeUrl("assets/data/ufop_matrizes_antigas.json"))
-      ]);
+      const [savedGrade, savedPlanner, savedUiPrefs, liveCatalogRaw, importedCatalogRaw, currentMatResp, histMatResp] =
+        await Promise.all([
+          VAStorage.getToolData("dynamicGrid", null),
+          VAStorage.getToolData("planner", null),
+          VAStorage.getToolData("uiPrefs", null),
+          VAStorage.getLargeData("liveCatalog"),
+          VAStorage.getLargeData("importedCatalog"),
+          fetch(VAStorage.getRuntimeUrl("assets/data/ufop_matrizes_2026_2.json")),
+          fetch(VAStorage.getRuntimeUrl("assets/data/ufop_matrizes_antigas.json"))
+        ]);
 
       const [currentMatJson, histMatJson] = await Promise.all([currentMatResp.json(), histMatResp.json()]);
       state.matrices = CE.buildAllMatrices(currentMatJson, histMatJson);
@@ -2129,10 +2895,43 @@
         };
       }
 
-      if (importedCatalogRaw) {
+      if (savedUiPrefs && typeof savedUiPrefs === "object") {
+        if (["all", "REMAINING", "AVAILABLE", "COMPLETED", "LOCKED"].includes(savedUiPrefs.gradeStatusFilter)) {
+          state.gradeStatusFilter = savedUiPrefs.gradeStatusFilter;
+        }
+        if (["remaining", "course_electives", "course", "electives", "facultatives"].includes(savedUiPrefs.plannerScope)) {
+          state.plannerScope = savedUiPrefs.plannerScope;
+        }
+        if (["available", "no_conflict", "selected", "all"].includes(savedUiPrefs.plannerCatalogFilter)) {
+          state.plannerCatalogFilter = savedUiPrefs.plannerCatalogFilter;
+        }
+        if (["all", "manha", "tarde", "noite"].includes(savedUiPrefs.plannerTurno)) {
+          state.plannerTurno = savedUiPrefs.plannerTurno;
+        }
+        if (typeof savedUiPrefs.plannerDept === "string" && savedUiPrefs.plannerDept) {
+          state.plannerDept = savedUiPrefs.plannerDept;
+        }
+        if (!location.hash && (savedUiPrefs.activeTab === "grade" || savedUiPrefs.activeTab === "planner")) {
+          state.activeTab = savedUiPrefs.activeTab;
+        }
+      }
+
+      const cacheMeta = VAStorage.readCacheMeta?.() || {};
+      if (liveCatalogRaw) {
+        const parsedLive = PE.parseCatalogStrict(liveCatalogRaw);
+        if (parsedLive && parsedLive.offerings.length > 0) {
+          state.catalog = parsedLive;
+          state.catalogSource = "ufop_live";
+          state.catalogFetchedAt = cacheMeta.catalogFetchedAt || parsedLive.generatedAt || "";
+          state.hasImportedCatalog = false;
+        }
+      }
+      if (!state.catalog && importedCatalogRaw) {
         const parsedImported = PE.parseCatalogStrict(importedCatalogRaw);
         if (parsedImported && parsedImported.offerings.length > 0) {
           state.catalog = parsedImported;
+          state.catalogSource = "imported";
+          state.catalogFetchedAt = cacheMeta.catalogFetchedAt || parsedImported.generatedAt || "";
           state.hasImportedCatalog = true;
         }
       }
@@ -2140,11 +2939,13 @@
         await reloadBundledCatalog();
       } else {
         populateDepartmentsSelect();
-        dom.semesterSub.textContent = `UFOP · Semestre ${state.catalog.semester} (Importado)`;
+        updateSemesterSubtitle();
       }
 
       dom.loading.hidden = true;
-      setActiveTab(state.activeTab);
+      updateCacheIndicator();
+      const importedFromHash = handleImportHashIfPresent();
+      setActiveTab(importedFromHash ? "planner" : state.activeTab, false);
     } catch (err) {
       dom.loading.replaceChildren(
         el("p", {

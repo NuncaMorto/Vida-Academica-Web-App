@@ -7,8 +7,10 @@
 
   const SETTINGS_KEY = "va_ufop_web_settings_v1";
   const TOOL_STORAGE_PREFIX = "va_ufop_web_tool_";
+  const CACHE_META_KEY = "va_ufop_web_cache_meta_v1";
   const IDB_NAME = "va_ufop_web_db";
   const IDB_STORE = "kv";
+  const IDB_TOOL_PREFIX = "tool_mirror_";
 
   const PALETTES = [
     { id: "RED",    label: "Vinho",      swatch: "#8c1d35", darkSwatch: "#a82e42" },
@@ -113,24 +115,71 @@
     return "./" + clean;
   }
 
-  function getToolData(key, fallbackValue) {
-    const fullKey = TOOL_STORAGE_PREFIX + key;
+  function readCacheMeta() {
     try {
-      const raw = globalThis.localStorage?.getItem(fullKey);
-      return Promise.resolve(raw !== null && raw !== undefined ? JSON.parse(raw) : fallbackValue);
+      const raw = globalThis.localStorage?.getItem(CACHE_META_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
     } catch (_) {
-      return Promise.resolve(fallbackValue);
+      return {};
     }
   }
 
-  function saveToolData(key, value) {
+  function updateCacheMeta(patch) {
+    const next = { ...readCacheMeta(), ...(patch || {}), updatedAt: new Date().toISOString() };
+    try {
+      globalThis.localStorage?.setItem(CACHE_META_KEY, JSON.stringify(next));
+    } catch (_) {}
+    return next;
+  }
+
+  async function requestPersistentStorage() {
+    try {
+      if (globalThis.navigator?.storage?.persist) {
+        return Boolean(await globalThis.navigator.storage.persist());
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  async function getToolData(key, fallbackValue) {
     const fullKey = TOOL_STORAGE_PREFIX + key;
     try {
-      globalThis.localStorage?.setItem(fullKey, JSON.stringify(value));
-      return Promise.resolve({ ok: true, value });
-    } catch (error) {
-      return Promise.resolve({ ok: false, error, value });
+      const raw = globalThis.localStorage?.getItem(fullKey);
+      if (raw !== null && raw !== undefined) {
+        return JSON.parse(raw);
+      }
+    } catch (_) {}
+
+    // Fallback recovery from IndexedDB mirror if localStorage was cleared
+    const mirrored = await getLargeData(IDB_TOOL_PREFIX + key);
+    if (mirrored !== null && mirrored !== undefined) {
+      try {
+        globalThis.localStorage?.setItem(fullKey, JSON.stringify(mirrored));
+      } catch (_) {}
+      return mirrored;
     }
+    return fallbackValue;
+  }
+
+  async function saveToolData(key, value) {
+    const fullKey = TOOL_STORAGE_PREFIX + key;
+    let lsOk = false;
+    let lastError = null;
+    try {
+      globalThis.localStorage?.setItem(fullKey, JSON.stringify(value));
+      lsOk = true;
+    } catch (error) {
+      lastError = error;
+    }
+
+    // Mirror to IndexedDB so user progress survives quota/storage pressure
+    const idbRes = await saveLargeData(IDB_TOOL_PREFIX + key, value);
+    if (lsOk || idbRes.ok) {
+      updateCacheMeta({ [`lastSaved_${key}`]: new Date().toISOString() });
+      return { ok: true, value, storage: lsOk && idbRes.ok ? "dual" : lsOk ? "localStorage" : "indexedDB" };
+    }
+    return { ok: false, error: lastError || idbRes.error, value };
   }
 
   function onToolDataChanged(callback) {
@@ -145,7 +194,7 @@
     });
   }
 
-  // ── IndexedDB Store for Large Imported Catalogs (~2+ MB) ──────────────────
+  // ── IndexedDB Store for Large Catalogs (~2+ MB) & State Mirrors ───────────
   function openIdb() {
     return new Promise((resolve, reject) => {
       if (typeof globalThis.indexedDB === "undefined") {
@@ -210,6 +259,9 @@
     onChanged,
     resolveEffectiveTheme,
     getRuntimeUrl,
+    readCacheMeta,
+    updateCacheMeta,
+    requestPersistentStorage,
     getToolData,
     saveToolData,
     onToolDataChanged,

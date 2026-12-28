@@ -13,11 +13,25 @@ Web App progressivo (**PWA 100% offline**) do ecossistema [**Vida Acadêmica**](
 
 ## Principais Recursos
 
-- **Grade Dinâmica Interativa (100% Offline):** 54 matrizes curriculares vigentes (2026/2) + 33 currículos históricos da UFOP com validação de pré-requisitos, carga horária mínima, remoção em cascata, conclusão em lote por período, destaque de dependências e sugestão automática de vigência a partir do RA/matrícula.
-- **Planejamento de Semestre (100% Offline):** Catálogo completo de ofertas (48 departamentos, 1.988 disciplinas, 3.460 turmas), múltiplos cenários, grade semanal Seg–Sex, bloqueio de horários indisponíveis, detecção de conflitos em tempo real, cruzamento com a Grade Dinâmica, gerador automático de combinações sem conflito, backup JSON e exportação **`.ufopgrade`** (`ufopgrade-v1`).
+- **Layout Tela Cheia & Scrollbars Refinadas:** Interface expandida para preencher 100% de monitores widescreen/ultrawide e dispositivos móveis, com barras de rolagem discretas harmonizadas às 9 paletas e navegação horizontal assistida na Grade Dinâmica.
+- **Grade Dinâmica Interativa + Filtro "Faltam Cursar":** 54 matrizes curriculares vigentes (2026/2) + 33 currículos históricos da UFOP com validação de pré-requisitos, carga horária mínima, remoção em cascata, conclusão em lote por período, destaque de dependências e cruzamento automático das disciplinas que faltam cursar com o Planejamento.
+- **Planejamento de Semestre + Ofertas Ao Vivo da UFOP:** Catálogo embutido (48 departamentos, 1.988 disciplinas, 3.460 turmas) **+ botão "Atualizar da UFOP"** para puxar turmas, horários e vagas diretamente de `zeppelin10.ufop.br/HorarioAulas/` com progresso em tempo real (SSE) e cache local persistente (`localStorage` + `IndexedDB`).
+- **Servidor MCP para Planejamento por IA:** Endpoint remoto **Streamable HTTP** em `POST /mcp` (`https://vida-academica-ufop.cloud.run/mcp`) e modo local `stdio` (`npm run mcp`) com 8 ferramentas para conectar Claude, Cursor, Antigravity, VS Code Copilot ou ChatGPT, montar grades sem conflito e gerar links 1-clique (`#import=...`) de volta para o Web App.
 - **9 Paletas Tonais + Modo Claro / Escuro / Sistema:** Mesmas paletas oficiais do app *Vida Acadêmica* (**Vinho**, **Mata**, **Terracota**, **Ametista**, **Ouro Velho**, **Mineral**, **Cacau**, **Rubi** e **Cobalto**) + fonte **Onest** local.
-- **PWA Instalável & Offline-First:** Pode ser instalado no celular ou desktop e funciona sem internet graças ao Service Worker (`public/sw.js`).
-- **Servidor Zero-Dependência Pronto para Google Cloud Run (`.cloud.run`):** `server.mjs` em Node.js puro escutando na porta `8080`, com compressão `gzip`, headers CSP estritos, `/healthz` e `Dockerfile` mínimo (`node:22-alpine`).
+- **PWA Instalável & Cache Duplo:** Funciona offline graças ao Service Worker (`public/sw.js`) e espelha automaticamente todo progresso da Grade Dinâmica, filtros, cenários e ofertas sincronizadas em `localStorage` + `IndexedDB`.
+- **Servidor Zero-Dependência Pronto para Google Cloud Run (`.cloud.run`):** `server.mjs` em Node.js puro escutando na porta `8080`, com compressão `gzip`, headers CSP estritos, `/healthz`, `/api/offerings/*`, `/mcp` e `Dockerfile` mínimo (`node:22-alpine`).
+
+---
+
+## Conectar IAs via MCP (Planejamento Assistido)
+
+- **Endpoint Remoto (Streamable HTTP):** `https://vida-academica-ufop.cloud.run/mcp`
+- **Execução Local (`stdio`):**
+  ```bash
+  npm run mcp
+  ```
+
+Ferramentas expostas: `list_courses_and_matrices`, `get_curriculum_status`, `get_remaining_offerings`, `search_offerings`, `plan_semester`, `validate_schedule`, `refresh_ufop_offerings` e `generate_webapp_import_link`.
 
 ---
 

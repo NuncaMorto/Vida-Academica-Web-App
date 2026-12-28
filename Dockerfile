@@ -7,6 +7,8 @@ ENV HOST=0.0.0.0
 WORKDIR /app
 
 COPY package.json server.mjs ./
+COPY server ./server
+COPY mcp ./mcp
 COPY public ./public
 
 USER node

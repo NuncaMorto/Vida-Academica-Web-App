@@ -404,7 +404,11 @@
 
       if (scopeContext && catalogFilter !== "selected") {
         const cls = classifyOffering(offering, scopeContext);
-        if (scopeFilter === "course") {
+        const evalObjPre = evaluationsByCode?.get(normalizeCode(offering.code));
+        if (scopeFilter === "remaining") {
+          if (cls.relation !== "MANDATORY") return false;
+          if (evalObjPre?.status === "COMPLETED") return false;
+        } else if (scopeFilter === "course") {
           if (cls.relation !== "MANDATORY") return false;
         } else if (scopeFilter === "electives") {
           if (cls.relation !== "ELECTIVE" || cls.isReservedForOtherCourse) return false;
@@ -713,6 +717,66 @@
     };
   }
 
+  function summarizeRemainingVsOfferings(matrix, completedCodes, offerings, planItems = []) {
+    if (!matrix) {
+      return {
+        totalRemainingMandatory: 0,
+        offeredAvailable: [],
+        offeredBlocked: [],
+        inPlan: [],
+        notOffered: []
+      };
+    }
+    const completedSet = new Set((completedCodes || []).map(normalizeCode));
+    const offeringsByCode = new Map((offerings || []).map((o) => [normalizeCode(o.code), o]));
+    const offeredAvailable = [];
+    const offeredBlocked = [];
+    const inPlan = [];
+    const notOffered = [];
+
+    for (const course of matrix.courses || []) {
+      if (course.isElective) continue;
+      const code = normalizeCode(course.code);
+      if (completedSet.has(code)) continue;
+      const evalObj = evaluateCurriculumStatus(code, matrix, completedCodes, planItems);
+      const offering = offeringsByCode.get(code) || null;
+      const record = {
+        code: course.code,
+        name: course.name,
+        period: course.period,
+        workloadHours: course.workloadHours,
+        evalStatus: evalObj.status,
+        note: evalObj.note,
+        missingPrerequisites: evalObj.missingPrerequisites || [],
+        missingHours: evalObj.missingHours || 0,
+        offering
+      };
+      if (!offering) {
+        notOffered.push(record);
+      } else if (evalObj.status === "PLANNED" || evalObj.status === "ENROLLED") {
+        inPlan.push(record);
+      } else if (evalObj.status === "BLOCKED") {
+        offeredBlocked.push(record);
+      } else {
+        offeredAvailable.push(record);
+      }
+    }
+
+    const sortFn = (a, b) => a.period - b.period || a.code.localeCompare(b.code);
+    offeredAvailable.sort(sortFn);
+    offeredBlocked.sort(sortFn);
+    inPlan.sort(sortFn);
+    notOffered.sort(sortFn);
+
+    return {
+      totalRemainingMandatory: offeredAvailable.length + offeredBlocked.length + inPlan.length + notOffered.length,
+      offeredAvailable,
+      offeredBlocked,
+      inPlan,
+      notOffered
+    };
+  }
+
   globalThis.VAPlannerEngine = {
     SUPPORTED_SCHEMA_VERSION,
     FORMAT_UFOPGRADE_V1,
@@ -736,6 +800,7 @@
     buildCourseScopeContext,
     classifyOffering,
     filterOfferings,
+    summarizeRemainingVsOfferings,
     computeValidCombinations,
     combinationSignature,
     currentCombinationIndex,

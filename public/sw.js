@@ -1,7 +1,7 @@
 /* ==========================================================================
    Vida Acadêmica UFOP Web App · Offline-First Service Worker
    ========================================================================== */
-const CACHE_NAME = "va-ufop-web-v1.1.0";
+const CACHE_NAME = "va-ufop-web-v1.2.0";
 
 const PRECACHE_URLS = [
   "./",
@@ -62,7 +62,14 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname === "/healthz") return;
+  if (
+    url.pathname === "/healthz" ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/mcp" ||
+    url.pathname.startsWith("/mcp/")
+  ) {
+    return;
+  }
 
   // Navigation requests: network-first with offline cache fallback
   if (request.mode === "navigate") {
